@@ -384,7 +384,12 @@ async function submitGuestLogin(){
     const rows=rs.ok?await rs.json():[];
     if(!rows.length)throw Error('هذا الحساب غير مصرّح له بالزيارة.');
     // زائر واحد لكل كلمة مرور: الدخول الجديد يُنهي أي جلسة أخرى بنفس الكلمة
-    try{await sbFetch('/rest/v1/rpc/claim_guest_session',{method:'POST',body:'{}',token:j.access_token})}catch{}
+    let device='';try{device=localStorage.getItem('labor_guest_device')||'';if(!device){device=crypto.randomUUID()+crypto.randomUUID();localStorage.setItem('labor_guest_device',device)}}catch{}
+    if(!device)device=crypto.randomUUID()+crypto.randomUUID();
+    const cr=await sbFetch('/rest/v1/rpc/claim_guest_session',{method:'POST',body:JSON.stringify({p_device:device,p_agent:navigator.userAgent}),token:j.access_token});
+    const verdict=cr.ok?await cr.json().catch(()=>''):'';
+    if(verdict==='blocked')throw Error('كلمة المرور هذه مرتبطة بجهاز آخر. اطلب من المشرف كلمة مرور خاصة بك.');
+    if(verdict!=='ok')throw Error('تعذر إكمال الدخول، حاول مرة أخرى.');
     auth={access_token:j.access_token,refresh_token:j.refresh_token,expires_at:Date.now()+(j.expires_in||3600)*1000,user_id:j.user&&j.user.id,email:guestEmail,shifts:[],guest:true};saveAuth();
     reloadPage();
   }catch(error){
