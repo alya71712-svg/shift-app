@@ -364,7 +364,11 @@ async function openArchive(){
   openArchiveLocal();
 }
 // ---- بوابة المشرفين: لا يظهر شيء من المحتوى إلا بعد تسجيل دخول مشرف ----
-const GUEST_EMAIL='guest@example.com';
+// كل زائر له كلمة مرور خاصة وحساب خاص؛ البريد يُشتق من كلمة المرور نفسها فلا يحتاج الزائر إلا لكلمة المرور.
+async function guestEmailFor(password){
+  const buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(password));
+  return 'g-'+[...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('').slice(0,16)+'@example.com';
+}
 const isGuest=()=>SYNC_ENABLED&&!!(auth&&auth.guest&&!auth.shifts.length);
 const isSupervisor=()=>!SYNC_ENABLED||!!(auth&&Array.isArray(auth.shifts)&&(auth.shifts.length||auth.guest));
 async function submitGuestLogin(){
@@ -372,13 +376,16 @@ async function submitGuestLogin(){
   if(!password){if(message)message.textContent='أدخل كلمة مرور الزائر.';return}
   if(button)button.disabled=true;if(message)message.textContent='جارٍ التحقق…';
   try{
-    const r=await sbFetch('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email:GUEST_EMAIL,password})});
+    const guestEmail=await guestEmailFor(password);
+    const r=await sbFetch('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email:guestEmail,password})});
     const j=await r.json().catch(()=>({}));
     if(!r.ok)throw Error(r.status===400||r.status===401?'كلمة مرور الزائر غير صحيحة.':(j.msg||j.error_description||'تعذر تسجيل الدخول.'));
     const rs=await sbFetch('/rest/v1/shift_guests?select=user_id',{token:j.access_token});
     const rows=rs.ok?await rs.json():[];
     if(!rows.length)throw Error('هذا الحساب غير مصرّح له بالزيارة.');
-    auth={access_token:j.access_token,refresh_token:j.refresh_token,expires_at:Date.now()+(j.expires_in||3600)*1000,user_id:j.user&&j.user.id,email:GUEST_EMAIL,shifts:[],guest:true};saveAuth();
+    // زائر واحد لكل كلمة مرور: الدخول الجديد يُنهي أي جلسة أخرى بنفس الكلمة
+    try{await sbFetch('/rest/v1/rpc/claim_guest_session',{method:'POST',body:'{}',token:j.access_token})}catch{}
+    auth={access_token:j.access_token,refresh_token:j.refresh_token,expires_at:Date.now()+(j.expires_in||3600)*1000,user_id:j.user&&j.user.id,email:guestEmail,shifts:[],guest:true};saveAuth();
     reloadPage();
   }catch(error){
     if(message)message.textContent=(error&&(error.name==='AbortError'||error instanceof TypeError))?'تعذر الاتصال بالإنترنت.':(error.message||'تعذر تسجيل الدخول.');
